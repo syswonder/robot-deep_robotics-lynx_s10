@@ -43,6 +43,10 @@ Nav2 参数见 `config/outdoor_nav2.yaml`，清单中的策略参数会覆盖对
 同事的室内直行配置保存在 [config/reference/](config/reference/README.md)，当前室外服务不加载。
 地图和采集记录位于 `data/outdoor_mapping`，运行日志位于 `run`。
 
+当前建图记录原始 RTK 天线坐标，导航使用 `estimator_mode: rtk` 直接读取同一位置，
+不使用惯性位置融合、位置外推或 11cm 补偿。IMU 只提供航向和角速度，沿用已保存的航向校准；
+`antenna_xy_m: [-0.11, 0.0]` 保留安装信息。地图与导航的位置参考点必须一致。
+
 首次安装需要 ROS、drdds、雷达驱动、Nav2、Rust、uv 和本目录的 `.venv`。
 GNSS 差分参数在 `config/gnss.base.yaml`，密码在权限为 600 的
 `config/secrets.json`；安装参数和真实楼梯效果仍需现场核对。

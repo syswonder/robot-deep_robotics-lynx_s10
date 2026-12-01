@@ -60,8 +60,8 @@ service:
   path: ${OUTDOOR_PACKAGES_ROOT}/service-localization-outdoor-rbnx
   config:
     origin:
-      latitude: 0.0
-      longitude: 0.0
+      latitude: 30.224331799999998
+      longitude: 120.26083
     provider_ids:
       gnss: g70_gnss
       imu: wit_imu
@@ -102,9 +102,11 @@ service:
     run_dir: ${OUTDOOR_DEPLOY_ROOT}/run/localization
     http_port: 19980
     worker_python: ${OUTDOOR_DEPLOY_ROOT}/.venv/bin/python
-    require_map_reference: true
+    # 新建采集先使用测区原点；加载地图后再绑定该地图的原点。
+    require_map_reference: false
     publish_imu_tf: true
-    estimator_mode: eskf
+    # 位置直接使用 RTK 天线坐标；IMU 仅提供航向和角速度。
+    estimator_mode: rtk
     sensor_timeout_s: 3.0
     fusion:
       auto_heading_calibration: true
@@ -120,9 +122,10 @@ service:
   path: ${OUTDOOR_PACKAGES_ROOT}/service-map-outdoor-rbnx
   config:
     data_dir: ${OUTDOOR_DEPLOY_ROOT}/data/outdoor_mapping
+    seed_example_map: false
     gnss_provider_id: g70_gnss
-    reference_point: base_link
-    localization_provider_id: localization_outdoor
+    # 建图只记录 RTK 天线原始坐标，不使用融合定位或航向补偿。
+    reference_point: gnss_antenna
     origin_wgs84:
       latitude: 30.224331799999998
       longitude: 120.26083
@@ -145,6 +148,7 @@ service:
     map_providers:
       outdoor: outdoor_mapping
     outdoor_navigation:
+      navigation_http_url: http://127.0.0.1:19985
       chassis_script_path: ${OUTDOOR_DEPLOY_ROOT}/scripts/prepare_chassis.py
       run_dir: ${OUTDOOR_DEPLOY_ROOT}/run/scene_requests
       policy:
