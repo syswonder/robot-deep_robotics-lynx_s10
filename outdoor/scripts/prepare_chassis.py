@@ -19,6 +19,7 @@ import time
 HOST = "10.21.33.103"
 PORT = 30004
 HEAD = b"\xeb\x91\xeb\x90"
+DEADLINE = float("inf")
 
 
 def frame(payload: dict) -> bytes:
@@ -33,12 +34,15 @@ def frame(payload: dict) -> bytes:
 
 
 def request(payload: dict, timeout=5.0):
+    timeout = min(timeout, max(0.0, DEADLINE - time.monotonic()))
+    if timeout <= 0:
+        return {}
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.connect((HOST, PORT))
-        sock.settimeout(1.0)
         sock.send(frame(payload))
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
+            sock.settimeout(min(1.0, max(.001, deadline - time.monotonic())))
             try:
                 raw = sock.recv(8192)
             except socket.timeout:
@@ -66,7 +70,7 @@ def status():
             "Command": 5,
             "Time": now(),
             "Items": {},
-        }}
+        }}, timeout=1.0
     )
     return out.get("Items", {}).get("BasicStatus", {})
 
@@ -84,65 +88,78 @@ def send(kind, items):
             "Command": cmd,
             "Time": now(),
             "Items": items,
-        }}
+        }}, timeout=1.0
     )
 
 
 def wait_state(want, key, timeout_s=8.0):
-    deadline = time.monotonic() + timeout_s
+    deadline = min(time.monotonic() + timeout_s, DEADLINE)
+    st = {}
     while time.monotonic() < deadline:
         st = status()
         if st.get(key) == want:
             return st
-        time.sleep(0.5)
+        time.sleep(0.2)
     return st
 
 
 def main():
+    global DEADLINE
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", type=int)
     ap.add_argument("--gait", choices=("flat", "stairs"))
-    ap.add_argument("--stand", action="store_true")
+    posture = ap.add_mutually_exclusive_group()
+    posture.add_argument("--stand", action="store_true")
+    posture.add_argument("--crouch", action="store_true")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--timeout", type=float, default=15.0, help="准备操作的总等待秒数")
     args = ap.parse_args()
+    if not 0 < args.timeout <= 60:
+        ap.error("--timeout 必须在 0～60 秒之间")
+    DEADLINE = time.monotonic() + args.timeout
     if args.apply:
         args.mode, args.gait, args.stand = 1, "flat", True
-    if not (args.mode or args.gait or args.stand):
-        st = status()
-        print(json.dumps(st, ensure_ascii=False, indent=2) if st
-              else "no BasicStatus reply")
-        return 0
+    expected = {}
     if args.mode is not None:
-        send("mode", {"Mode": args.mode})
-        st = wait_state(args.mode, "ControlUsageMode")
-        print("usage_mode ->", st.get("ControlUsageMode"))
+        expected["ControlUsageMode"] = args.mode
     if args.gait:
-        code = {"flat": 0x3002, "stairs": 0x3003}[args.gait]
-        send("gait", {"GaitParam": code, "ActionParam": 0})
-        st = wait_state(code, "Gait")
-        print("gait ->", hex(st.get("Gait") or 0))
+        expected["Gait"] = {"flat": 0x3002, "stairs": 0x3003}[args.gait]
     if args.stand:
-        # Standard flow: stand first, then RL control mode 17.
-        send("motion", {"MotionParam": 1})
-        st = wait_state(1, "MotionState", timeout_s=15.0)
-        print("motion ->", st.get("MotionState"))
-        if st.get("MotionState") == 1:
-            send("motion", {"MotionParam": 17})
-            st = wait_state(17, "MotionState", timeout_s=15.0)
-            print("motion ->", st.get("MotionState"))
-    st = status()
-    print("final:", json.dumps({
-        "MotionState": st.get("MotionState"),
-        "Gait": hex(st.get("Gait") or 0),
-        "ControlUsageMode": st.get("ControlUsageMode"),
-    }, ensure_ascii=False))
-    ok = (
-        st.get("MotionState") == 17
-        and st.get("Gait") == 0x3002
-        and st.get("ControlUsageMode") == 1
-    )
-    print("READY" if ok else "NOT-READY")
-    return 0 if ok else 1
+        expected["MotionState"] = 17
+    if args.crouch:
+        expected["MotionState"] = 4
+    try:
+        st = status()
+        if not st:
+            print("未收到底盘状态，请检查底盘电源和网络连接；未执行切换")
+            return 1
+        if args.mode is not None and st.get("ControlUsageMode") != args.mode:
+            send("mode", {"Mode": args.mode})
+            st = wait_state(args.mode, "ControlUsageMode", timeout_s=2)
+        if args.gait and st.get("Gait") != expected["Gait"]:
+            send("gait", {"GaitParam": expected["Gait"], "ActionParam": 0})
+            st = wait_state(expected["Gait"], "Gait", timeout_s=2)
+        if args.crouch and st.get("MotionState") != 4:
+            send("motion", {"MotionParam": 4})
+            st = wait_state(4, "MotionState")
+        if args.stand:
+            if st.get("MotionState") not in (1, 17):
+                send("motion", {"MotionParam": 1})
+                st = wait_state(1, "MotionState")
+            if st.get("MotionState") == 1:
+                send("motion", {"MotionParam": 17})
+                st = wait_state(17, "MotionState")
+        print("底盘反馈：" + json.dumps({key: st.get(key) for key in
+              ("MotionState", "Gait", "ControlUsageMode")}, ensure_ascii=False))
+        missing = [key for key, value in expected.items() if st.get(key) != value]
+        if missing:
+            print("尚未确认切换成功：" + "、".join(missing))
+            return 1
+        print("操作已确认" if expected else "状态读取成功")
+        return 0
+    except OSError as error:
+        print("底盘通信失败：" + str(error))
+        return 1
 
 
 if __name__ == "__main__":

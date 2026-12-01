@@ -21,7 +21,7 @@ ssh -p 6003 -N -L 8080:127.0.0.1:8080 nvidia@svr.gddg08.top
 
 相机地址在 `config.json`：前 video4、后 video0、左 video2、右 video6，
 默认主机为 `10.21.33.103:8554`。用 `CAMERA_CONFIG=/实际路径/config.json`
-可指定其他配置。按钮灰色表示该路暂时没有可用视频流；画质设置只在当前进程生效。
+可指定其他配置。各视角均可点击重试；该路视频流未响应时显示具体错误。画质设置只在当前进程生效。
 
 需要常驻时使用 `lynx-camera.service`；先按实际工作区位置修改其中的
 `WorkingDirectory` 和 `ExecStart`，再安装：

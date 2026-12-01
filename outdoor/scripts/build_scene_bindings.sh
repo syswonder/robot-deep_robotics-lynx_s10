@@ -4,7 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="${1:?Scene package directory required}"
 PY="${2:-$ROOT/.venv/bin/python}"
-NAV="$ROOT/packages/service-navigation-outdoor-rbnx/capabilities"
+PACKAGES="${OUTDOOR_PACKAGES_ROOT:-$(cd "$ROOT/../.." && pwd)}"
+NAV="$PACKAGES/service-navigation-outdoor-rbnx/capabilities"
 mkdir -p "$ROOT/rbnx-build"
 STAGE="$(mktemp -d "$ROOT/rbnx-build/scene-codegen.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
@@ -16,5 +17,5 @@ fi
 cp "$NAV/service/navigation_outdoor/"*.toml "$STAGE/capabilities/service/navigation_outdoor/"
 cp -a "$NAV/lib/outdoor_execution" "$STAGE/capabilities/lib/"
 mkdir -p "$STAGE/capabilities/service/localization"
-cp "$ROOT/packages/service-localization-outdoor-rbnx/capabilities/driver.v1.toml" "$STAGE/capabilities/service/localization/driver.v1.toml"
+cp "$PACKAGES/service-localization-outdoor-rbnx/capabilities/driver.v1.toml" "$STAGE/capabilities/service/localization/driver.v1.toml"
 rbnx codegen -p "$STAGE" --mcp --python "$PY" --out-dir "$TARGET/rbnx-build/codegen"

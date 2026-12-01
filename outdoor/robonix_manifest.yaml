@@ -1,25 +1,14 @@
 # Source scripts/environment.sh before using rbnx.
 manifestVersion: 1
-name: lynx-outdoor-check
-env:
-  ROBONIX_PILOT_SOUL: ${OUTDOOR_DEPLOY_ROOT}/config/preview-soul.md
+name: lynx-outdoor
 system:
   atlas:
     listen: 127.0.0.1:51551
-  executor:
-    listen: 127.0.0.1:51561
-  pilot:
-    status: ${OUTDOOR_PILOT_STATUS}
-    listen: 127.0.0.1:51571
-    vlm:
-      upstream: ${ROBONIX_VLM_UPSTREAM}
-      model: ${ROBONIX_VLM_MODEL}
   soma:
     listen: 127.0.0.1:51591
     robot_yaml: ${OUTDOOR_DEPLOY_ROOT}/config/soma.yaml
 primitive:
 - name: lynx_camera
-  status: ${OUTDOOR_HARDWARE_STATUS}
   path: ../primitives/primitive-lynx_camera
   config:
     channels:
@@ -28,17 +17,15 @@ primitive:
     frame_timeout_s: 5.0
     sentinel_timeout_s: 0.0  # Camera loss must not block outdoor planning.
 - name: lynx_chassis
-  status: ${OUTDOOR_HARDWARE_STATUS}
   path: ../primitives/primitive-lynx_chassis
   config:
-    allow_motion: false
-    allow_gait: false
+    allow_motion: true
+    allow_gait: true
     robot_domain_id: 0
     robot_ip: 10.21.33.103
     robot_port: 30004
     run_dir: ${OUTDOOR_DEPLOY_ROOT}/run/chassis
 - name: lynx_lidar
-  status: ${OUTDOOR_HARDWARE_STATUS}
   path: ../primitives/primitive-lynx_lidar
   config:
     managed_driver: true
@@ -49,7 +36,6 @@ primitive:
     lidar_config: ${OUTDOOR_DEPLOY_ROOT}/config/front_lidar.yaml
     run_dir: ${OUTDOOR_DEPLOY_ROOT}/run/lidar
 - name: g70_gnss
-  status: ${OUTDOOR_HARDWARE_STATUS}
   path: ${OUTDOOR_PACKAGES_ROOT}/primitive-g70-gnss-rbnx
   manifest: package_manifest.namespace-driver.yaml
   config:
@@ -62,7 +48,6 @@ primitive:
     ntrip:
       password_env: NTRIP_PASSWORD
 - name: wit_imu
-  status: ${OUTDOOR_HARDWARE_STATUS}
   path: ${OUTDOOR_PACKAGES_ROOT}/primitive-wit-imu-rbnx
   manifest: package_manifest.namespace-driver.yaml
   config:
@@ -72,7 +57,6 @@ primitive:
     device_profile: inertial
 service:
 - name: localization_outdoor
-  status: ${OUTDOOR_HARDWARE_STATUS}
   path: ${OUTDOOR_PACKAGES_ROOT}/service-localization-outdoor-rbnx
   config:
     origin:
@@ -81,8 +65,9 @@ service:
     provider_ids:
       gnss: g70_gnss
       imu: wit_imu
+    # 天线相对机器人中心的位置：X 向前，Y 向左，单位米。
     antenna_xy_m:
-    - 0.0
+    - -0.11
     - 0.0
     map_offset_xy_m:
     - 0.0
@@ -122,6 +107,7 @@ service:
     estimator_mode: eskf
     sensor_timeout_s: 3.0
     fusion:
+      auto_heading_calibration: true
       stationary_s: 5.0
       history_s: 3.0
       imu_xyz_m:
@@ -134,8 +120,12 @@ service:
   path: ${OUTDOOR_PACKAGES_ROOT}/service-map-outdoor-rbnx
   config:
     data_dir: ${OUTDOOR_DEPLOY_ROOT}/data/outdoor_mapping
-    planning_only: false
     gnss_provider_id: g70_gnss
+    reference_point: base_link
+    localization_provider_id: localization_outdoor
+    origin_wgs84:
+      latitude: 30.224331799999998
+      longitude: 120.26083
     gait:
       topic: /MOTION_INFO
       msg_type: drdds/msg/MotionInfo
@@ -145,28 +135,34 @@ service:
   path: ${ROBONIX_SOURCE_PATH}/system/scene
   manifest: package_manifest.annotate-native.yaml
   config:
-    auto_discover_observations: true
-    outdoor_preview_from_road_start: false
     perception:
       profile: annotate
     web_host: 127.0.0.1
-    web_port: 50108
+    web_port: ${SCENE_WEB_PORT}
     camera_battery_port: 8080
     camera_viewer_port: 8080
     web_viewer: 'off'
     map_providers:
       outdoor: outdoor_mapping
     outdoor_navigation:
+      chassis_script_path: ${OUTDOOR_DEPLOY_ROOT}/scripts/prepare_chassis.py
       run_dir: ${OUTDOOR_DEPLOY_ROOT}/run/scene_requests
       policy:
-        fixed_arrival_m: 3.0
-        float_arrival_m: 3.0
-      execution_enabled: false
+        fixed_arrival_m: 1.0
+        float_arrival_m: 1.0
+      execution_enabled: true
       localization_config_path: ${OUTDOOR_DEPLOY_ROOT}/run/localization/config.json
-    observations: []
+    observations:
+    - kind: rgb
+      contract: robonix/primitive/camera/rgb
+      provider_id: lynx_camera
+      msg_type: Image
+    - kind: occupancy_grid
+      contract: robonix/service/navigation_outdoor/costmap
+      provider_id: outdoor_execution
+      msg_type: OccupancyGrid
     camera_provider_id: lynx_camera
 - name: outdoor_execution
-  status: ${OUTDOOR_HARDWARE_STATUS}
   path: ${OUTDOOR_PACKAGES_ROOT}/service-navigation-outdoor-rbnx
   config:
     params_file: ${OUTDOOR_DEPLOY_ROOT}/config/outdoor_nav2.yaml
@@ -182,15 +178,14 @@ service:
       chassis: /outdoor/chassis_status
     global_grid: {origin: [-10.0, -10.0], width: 20.0, height: 20.0, resolution: 0.1, rolling: true}
     gait_switching_enabled: true
-    velocity_output_topic: /robonix/nomotion/outdoor_cmd_vel
-    gait_output_topic: /robonix/nomotion/outdoor_gait
+    velocity_output_topic: /cmd_vel
     action_wait_s: 120.0
     run_dir: ${OUTDOOR_DEPLOY_ROOT}/run/navigation
     record:
       enabled: true
     http_port: 19985
     policy:
-      motion_enabled: false
+      motion_enabled: true
       calibrated: true
       antenna_offset_confirmed: true
       footprint_confirmed: true
@@ -201,9 +196,12 @@ service:
       stopped_angular_rps: 0.06
       stop_hold_s: 1.0
       navigation_recovery_timeout_s: 15.0
-      fixed_arrival_m: 3.0
-      float_arrival_m: 3.0
+      fixed_arrival_m: 1.0
+      float_arrival_m: 1.0
       gait_switch_timeout_s: 10.0
       gait_boundary_tolerance_m: 0.25
+      corner_turn_degrees: 55.0
+      corner_support_m: 0.8
+      align_yaw_tolerance_rad: 0.17453292519943295
       sensor_timeout_s: 2.0
     worker_python: ${OUTDOOR_DEPLOY_ROOT}/.venv/bin/python

@@ -68,13 +68,16 @@ class Camera:
             return self.available
         import subprocess
         command = ['ffprobe', '-v', 'error', '-rtsp_transport', 'tcp',
-                   '-select_streams', 'v:0', '-show_entries', 'stream=width,height',
+                   '-stimeout', '5000000', '-select_streams', 'v:0', '-show_entries', 'stream=width,height',
                    '-of', 'csv=p=0', self.url]
         try:
             result = subprocess.run(command, capture_output=True, text=True, timeout=8)
             self.available = result.returncode == 0 and bool(result.stdout.strip())
-        except (subprocess.TimeoutExpired, OSError):
+            if not self.available:
+                self.error = result.stderr.strip()[-500:] or '视频流未返回图像信息'
+        except (subprocess.TimeoutExpired, OSError) as error:
             self.available = False
+            self.error = '视频流检测失败：' + str(error)
         return self.available
 
     def start(self):
@@ -128,7 +131,7 @@ class Camera:
         while not (self.idle() or self.restart):
             self.error = None
             command = ['ffmpeg', '-nostdin', '-loglevel', 'error', '-rtsp_transport', 'tcp',
-                       '-i', self.url, '-an',
+                       '-stimeout', '5000000', '-i', self.url, '-an',
                        '-vf', 'fps=%g,scale=%d:-2' % (self.settings['fps'], self.settings['width']),
                        '-q:v', str(self.settings['jpeg_quality']), '-f', 'mjpeg', 'pipe:1']
             try:
@@ -155,12 +158,18 @@ class Camera:
                         frame = buffer[start:end + 2]
                         buffer = buffer[end + 2:]
                         with self.lock:
+                            self.available = True
                             self.frame, self.frame_at = frame, time.monotonic()
                             self.frame_wall = time.time()
             except Exception as error:
                 self.error = str(error)
             finally:
+                process = self.process
                 self.stop()
+                if process is not None and process.stderr is not None:
+                    detail = process.stderr.read(4096).decode(errors='replace').strip()
+                    if detail:
+                        self.error = detail[-500:]
             if self.restart or self.idle():
                 break
             self.error = self.error or 'stream ended; retrying'
@@ -346,7 +355,7 @@ HTML = """<!doctype html><meta charset="utf-8"><title>山猫相机</title>
 </div>
 <img id="frame" alt="camera">
 <script>
-let current = null, timer = null, status = {};
+let current = null, timer = null, status = {}, selection = 0;
 let settings = {level:55, interval_s:1, width:480, jpeg_quality:14, fps:1};
 const I_MIN = 0.1, I_MAX = 5.0, I_SPAN = Math.log(I_MAX / I_MIN);
 const intervalFromSlider = v => I_MIN * Math.exp(I_SPAN * v / 1000);
@@ -392,8 +401,8 @@ function renderButtons(cams){
   for(const c of cams){
     const b=document.createElement('button');
     b.textContent = c.name;
-    b.disabled = !c.available;
-    b.title = c.available ? c.url : '未接入';
+    b.disabled = false;
+    b.title = c.available ? c.url : (c.error || '暂未检测到视频流，点击重试');
     if(c.name===current) b.className='active';
     b.onclick = ()=>{ select(c.name); };
     box.appendChild(b);
@@ -408,7 +417,8 @@ async function applySettings(immediate){
       const r = await fetchWithTimeout('api/settings', 8000,
         {method:'POST', headers:{'Content-Type':'application/json'},
          body: JSON.stringify({level:level, interval_s:interval_s})});
-      if(!r.ok){ document.getElementById('info').textContent = '设置失败：'+ (await r.text()); return; }
+      if(selected !== selection) return;
+    if(!r.ok){ document.getElementById('info').textContent = '设置失败：'+ (await r.text()); return; }
       settings = (await r.json()).settings;
       rate();
       if(immediate) scheduleGrab();
@@ -430,11 +440,12 @@ function rate(){
 }
 async function grab(){
   if(!current) return;
-  const started = performance.now();
+  const started = performance.now(), selected = selection;
   try{
     const r = await fetchWithTimeout('frame?cam='+encodeURIComponent(current)+'&t='+Date.now(), 9000);
     if(!r.ok){ document.getElementById('info').textContent = current+'：'+r.status+' '+(await r.text()); return; }
     const blob = await r.blob();
+    if(selected !== selection) return;
     const captured = Number(r.headers.get('X-Frame-Time') || 0) * 1000;
     const ageMs = Number(r.headers.get('X-Frame-Age-Ms') || 0);
     const url = URL.createObjectURL(blob);
@@ -452,16 +463,21 @@ async function grab(){
         : (e2e !== null ? ' · 端到端不可用（两机时钟不同步）' : ''))+
       ' · 请求 '+Math.round(performance.now()-started)+' ms · '+
       window.lastFrameKb+' kB';
-  }catch(e){ document.getElementById('info').textContent = current+'：'+e; }
+  }catch(e){ if(selected === selection) document.getElementById('info').textContent = current+'：'+e; }
 }
 function scheduleGrab(){
   if(timer) clearTimeout(timer);
   const interval = settings.interval_s >= 0.1 ? settings.interval_s : 1;
-  const tick = async ()=>{ await grab(); if(current) timer = setTimeout(tick, interval*1000); };
+  const selected = selection;
+  const tick = async ()=>{ if(selected !== selection)return; await grab(); if(current && selected === selection) timer = setTimeout(tick, interval*1000); };
   timer = setTimeout(tick, 0);
 }
 function select(name){
   current = name;
+  selection += 1;
+  const img = document.getElementById('frame'), old = img.src;
+  img.removeAttribute('src');
+  if(old.startsWith('blob:')) URL.revokeObjectURL(old);
   document.getElementById('info').textContent = name+' 加载中…';
   renderButtons(status.cameras||[]);
   scheduleGrab();
@@ -529,8 +545,6 @@ class Handler(BaseHTTPRequestHandler):
             camera = self.service.camera(name)
             if camera is None:
                 self._send(404, b'unknown camera', 'text/plain'); return
-            if not camera.available:
-                self._send(503, b'camera not publishing', 'text/plain'); return
             camera.touch()
             camera.start()
             deadline = time.monotonic() + 8
@@ -546,7 +560,7 @@ class Handler(BaseHTTPRequestHandler):
                         ('X-Camera', ''.join(ch if ch.isascii() else '_' for ch in camera.name))))
                     return
                 time.sleep(0.1)
-            self._send(504, (camera.error or 'no frame yet').encode(), 'text/plain'); return
+            self._send(504, (camera.name + '：' + (camera.error or '视频流未返回画面，请检查该路相机是否已开启')).encode(), 'text/plain; charset=utf-8'); return
         self._send(404, b'not found', 'text/plain')
 
     def do_POST(self):
