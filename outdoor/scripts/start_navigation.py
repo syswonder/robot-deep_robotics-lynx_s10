@@ -101,11 +101,13 @@ def main():
     finally:
         if boot.poll() is None:
             os.killpg(boot.pid, signal.SIGINT)
+            # Boot owns the teardown; give it the full shutdown budget before
+            # any fallback. A second `rbnx shutdown` running at the same time
+            # fights that teardown and leaves the state file unusable.
             try:
-                boot.wait(timeout=10)
+                boot.wait(timeout=60)
             except subprocess.TimeoutExpired:
-                # 继续交给 Robonix 的清单停止命令收尾，不按进程名批量杀进程。
-                subprocess.run(['rbnx', 'shutdown', '-f', 'robonix_manifest.yaml'], timeout=10)
+                subprocess.run(['rbnx', 'shutdown', '-f', 'robonix_manifest.yaml'], timeout=60)
         for sig, handler in previous.items():
             signal.signal(sig, handler)
 

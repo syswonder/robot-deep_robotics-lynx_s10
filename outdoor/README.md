@@ -26,12 +26,20 @@ bash scripts/start_navigation.sh
 Scene 默认加载最近保存的实采地图；IMU 缺失时后台重试，网页继续运行。
 实际执行导航仍需满足定位条件。
 
-停止可在启动终端按 `Ctrl+C`，或在另一终端执行：
+停止优先在启动终端按 `Ctrl+C`：脚本把信号转给 `rbnx boot`，由它自己按清单收尾，
+最多等 60 秒；超过后才调用一次 `rbnx shutdown`。**不要在 boot 还没退出时再从另一个终端跑
+`rbnx shutdown`**——两条收尾并发的后果是 `shutdown refused ... stale/mismatched process groups`，
+状态文件被保留，下一次启动要先成功停一次。
+
+确需从另一终端停止时（启动终端已丢失），执行：
 
 ```bash
 source scripts/environment.sh
 rbnx shutdown -f robonix_manifest.yaml
 ```
+
+`shutdown refused` 表示清单里有进程组对不上（PID 已被复用或进程已消失），robonix 故意不猜；
+此时按 `Ctrl+C`/`SIGTERM` 结束 `scripts/start_navigation.py`，它会走同一条收尾流程。
 
 当前仅使用 `robonix_manifest.yaml`，允许实际运动和步态切换。
 Scene 端口读取 `run/scene.port`，首次默认 `50108`，由同步脚本的
