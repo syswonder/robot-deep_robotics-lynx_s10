@@ -44,7 +44,8 @@ primitive:
     serial:
       port: /dev/serial/by-id/usb-u-blox_AG_-_www.u-blox.com_u-blox_GNSS_receiver-if00
       baud: 115200
-    require_velocity: true
+    # 无固定解时接收机不输出速度样本；不因此阻塞启动，解与速度状态由前端和日志显示。
+    require_velocity: false
     ntrip:
       password_env: NTRIP_PASSWORD
 - name: wit_imu
