@@ -232,61 +232,14 @@ primitive:
       scan_qos: best_effort
       sentinel_timeout_s: 30.0          # rslidar startup + first merged frame
 
-  - name: lynx_fastlio
-    path: ./primitives/primitive-lynx_fastlio
-    config:
-      # FAST-LIO 里程计：前 Airy（XYZIRT，垂直安装）+ 内置 IMU。必须排在
-      # lynx_lidar 之后——start.sh 拉起的 FAST-LIO 节点直接订阅 rslidar_sdk 的
-      # /airy_201/points 和 /airy_201/imu。
-      # 算法参数（外参、降采样、blind 等）在
-      # primitives/primitive-lynx_fastlio/config/robosense_airy_s10.yaml；
-      # 这里只配置原语的输出话题与超时。
-      odom_topic: /Odometry             # FAST-LIO 原始输出（world -> IMU body）
-      odom_out_topic: /fastlio/odom     # 修正后的 odom -> base_link
-      odom_frame: odom
-      base_frame: base_link
-      sentinel_timeout_s: 60.0          # 等待 FAST-LIO 初始化 + 首帧 /Odometry
-      # TF 戳比测量时刻提前多少秒（只影响 TF，不影响 /fastlio/odom 消息戳）。
-      # Nav2 取位姿是查"现在"的 map->base_link，而这条 TF 用雷达时刻打戳（到
-      # nav2 手里已落后约 50ms，7.6Hz），rtabmap 的 map->odom 又提前约 100ms，
-      # 于是 odom->base_link 成了链条上"最新数据只到 T-20ms"的那一环。
-      # 2026-11-11 11:10-11:25 两次去茶水区都因此失败：
-      #   [transformPoseInTargetFrame]: Extrapolation Error ... map->base_link
-      # 控制器拿不到目标位姿→没设上路径→/cmd_vel 全程 0→10s 后 "Failed to make
-      # progress"，机器人一动没动。提前 0.20s 打戳让链条在"现在"可查；位姿仍是
-      # 真实样本间的插值，rtabmap/odom_guard 继续用不变的消息戳。
-      # 2026-11-13 12:33-12:35 实车复现：controller 每周期报
-      #   [transformPoseInTargetFrame]: Extrapolation Error ... (latest data 落后 0.09-0.6 s)
-      # 导致 computeVelocityCommands 抛异常、/cmd_vel 全程 0、20 s 后 progress
-      # 判 Failed to make progress 并 abort。落后量能到 0.6 s，0.20 s 不够。
-      tf_stamp_tolerance_s: 0.20
-      # LIO 健康诊断：每个原始 /Odometry 样本（包括被发散守卫抑制的）追加一行到
-      # rbnx-boot/logs/lynx_fastlio_health.csv，记录跳变前后位姿、跳变方向、
-      # 接收延迟 age_ms（雷达拼帧 + LIO + DDS）、stamp/到达间隔和守卫判定。
-      # 发散/恢复时把最近 health_history 帧写进 lynx_fastlio_health_events.jsonl；
-      # 每 health_summary_s 秒在 lynx_fastlio.log 打一行汇总。health_log: false 关闭。
-      health_log: true
-      health_summary_s: 10.0
-      health_history: 50
-
-  - name: lynx_imu
-    path: ./primitives/primitive-lynx_imu
-    config:
-      # 必须排在 lynx_lidar 之后：soma 按顺序起 primitive，lynx_imu 依赖
-      # lynx_lidar 启动的 rslidar 节点发布的 /airy_201/imu。
-      imu_topic: /airy_201/imu     # NX 直连：rslidar_sdk 解出前雷达内置 IMU（frame airy_201）
-      # BEST_EFFORT：rslidar 的 /airy_201/imu 是 RELIABLE，若 lynx_imu 也订 RELIABLE，
-      # 可靠协议的流控会把整条流压到回调能跟上的速率（实测 196Hz → ~5Hz），导致
-      # rtabmap 每隔一帧就丢一帧（"IMU newer than scan"）。BEST_EFFORT 不做流控，
-      # 回调偶发 GC 停顿只丢个别样本，IMU 仍以 ~190Hz 到达。订阅/发布两侧一致。
-      qos: best_effort              # no flow control; drops single samples, not the stream
-      sentinel_timeout_s: 60.0      # rslidar 节点启动约 20s，留足余量
-
+  # lynx_fastlio / lynx_imu 已随 2026-12-01 的整机简化从 main 移除，
+  # 这里不再声明；当前定位由 G70 GNSS + WIT IMU + 室外定位服务提供。
   # ---- 腕上相机：Intel RealSense D435i（manual-AE，2026-12-03 换回）------
   # 使用 console 部署同款的 pyrealsense2 直连 + 手动 AE 包；深度发布为
   # /camera_435i/aligned_depth_to_color/image_raw（align_depth 后对齐到彩色 1280x720）。
   - name: realsense_camera
-    path: /home/dog/.local/share/robonix-console/deployments/default/packages/primitive-intel-d435i-manual-ae-camera-rbnx
+    url: https://github.com/syswonder/primitive-intel-realsense_d435i-camera-rbnx
+    branch: main
     config:
       camera_name: camera_435i
       width: 1280
@@ -465,7 +418,8 @@ service:
 
   - name: nav2
     # url: https://github.com/syswonder/service-navigation-rbnx
-    path: ./rbnx-boot/cache/service-navigation-rbnx
+    url: https://github.com/syswonder/service-navigation-rbnx
+    branch: main
     # branch: main
     manifest: package_manifest.jetson-native.yaml
     config:
