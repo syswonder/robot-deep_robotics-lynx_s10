@@ -21,6 +21,7 @@ primitive:
   config:
     allow_motion: true
     allow_gait: true
+    allow_manual: true
     robot_domain_id: 0
     robot_ip: 10.21.33.103
     robot_port: 30004
@@ -131,9 +132,8 @@ service:
       latitude: 30.224331799999998
       longitude: 120.26083
     gait:
-      topic: /MOTION_INFO
-      msg_type: drdds/msg/MotionInfo
-      field: data.gait_state.gait
+      contract: robonix/primitive/chassis/status
+      provider_id: lynx_chassis
     lifecycle_topic: /robonix/outdoor_map/lifecycle
 - name: scene
   path: ${ROBONIX_SOURCE_PATH}/system/scene
@@ -143,14 +143,12 @@ service:
       profile: annotate
     web_host: 127.0.0.1
     web_port: ${SCENE_WEB_PORT}
-    camera_battery_port: 8080
-    camera_viewer_port: 8080
     web_viewer: 'off'
     map_providers:
       outdoor: outdoor_mapping
     outdoor_navigation:
-      navigation_http_url: http://127.0.0.1:19985
-      chassis_script_path: ${OUTDOOR_DEPLOY_ROOT}/scripts/prepare_chassis.py
+      provider_id: outdoor_execution
+      chassis_provider_id: lynx_chassis
       run_dir: ${OUTDOOR_DEPLOY_ROOT}/run/scene_requests
       policy:
         fixed_arrival_m: 1.0
@@ -180,7 +178,6 @@ service:
       localization: /localization/status
       tf: /outdoor/tf
       tf_static: /tf_static
-      chassis: /outdoor/chassis_status
     global_grid: {origin: [-10.0, -10.0], width: 20.0, height: 20.0, resolution: 0.1, rolling: true}
     gait_switching_enabled: true
     velocity_output_topic: /cmd_vel
@@ -199,6 +196,10 @@ service:
       cloud_frame_confirmed: true
       feedback_confirmed: true
       require_chassis_ready: true
+      max_speed_mps: 0.4
+      max_angular_speed_rps: 0.4
+      min_angular_speed_rps: 0.1
+      lidar_height_m: 0.42
       stopped_linear_mps: 0.10
       stopped_angular_rps: 0.06
       stop_hold_s: 1.0

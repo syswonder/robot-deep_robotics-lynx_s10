@@ -43,3 +43,14 @@ def test_deployment_passes_service_validators():
     nav = copy.deepcopy(items["outdoor_execution"]["config"])
     nav["params_file"] = str(ROOT / "config/outdoor_nav2.yaml")
     navigation_config(nav)
+
+
+def test_same_chassis_for_mapping_navigation_and_manual_actions():
+    items = entries()
+    mapping = items['outdoor_mapping']['config']['gait']
+    nav = items['outdoor_execution']['config']
+    scene = items['scene']['config']['outdoor_navigation']
+    assert mapping['contract'] == 'robonix/primitive/chassis/status'
+    assert mapping['provider_id'] == nav['provider_ids']['chassis'] == scene['chassis_provider_id']
+    assert 'chassis' not in nav['topic_remap'] and 'chassis_script_path' not in scene
+    assert not {'topic', 'msg_type', 'field', 'code_map'}.intersection(mapping)
