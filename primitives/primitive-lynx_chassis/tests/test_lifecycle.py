@@ -39,7 +39,7 @@ def test_shutdown_reaps_only_owned_helpers_and_lock_rejects_second_owner(
         processes = list(main.processes)
         assert len(processes) == 2
         assert all(p.poll() is None for p in processes)
-        assert [item[0] for item in declared] == ["robonix/primitive/chassis/twist_in"]
+        assert [item[0] for item in declared] == ["robonix/primitive/chassis/twist_in", "robonix/primitive/chassis/status", "robonix/primitive/chassis/diagnostics"]
         # Verify the OS lock using a distinct open, not a Python flag.
         import fcntl
 

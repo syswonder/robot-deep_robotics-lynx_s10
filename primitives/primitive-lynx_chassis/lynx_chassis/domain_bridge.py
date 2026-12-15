@@ -5,10 +5,10 @@ import rclpy
 from rclpy.context import Context
 from rclpy.node import Node
 from rclpy.executors import MultiThreadedExecutor
-from drdds.msg import MotionInfo, NavCmd, Gait
-from std_msgs.msg import String, UInt32
+from drdds.msg import MotionInfo, NavCmd, Gait, FaultEventArray
+from std_msgs.msg import String
 import json
-from .chassis_status import gait_relay_allowed
+from .chassis_status import NAV_GAITS, MODES, gait_relay_allowed, fault_snapshot
 
 
 def main():
@@ -25,6 +25,10 @@ def main():
     rn = Node("outdoor_native_domain", context=robot)
     pn = Node("outdoor_private_domain", context=private)
     info = pn.create_publisher(MotionInfo, "/MOTION_INFO", 10)
+    diagnostics = pn.create_publisher(String, '/outdoor/chassis_diagnostics', 10)
+    rn.create_subscription(FaultEventArray, '/fault_aggregator',
+        lambda msg: diagnostics.publish(String(data=json.dumps(fault_snapshot(msg)))),
+        rclpy.qos.qos_profile_sensor_data)
     native_motion = [None, -math.inf]
     chassis = [{}, -math.inf]
 
@@ -41,7 +45,7 @@ def main():
             pass
 
     rn.create_subscription(MotionInfo, "/MOTION_INFO", motion, 10)
-    pn.create_subscription(String, "/outdoor/chassis_status", chassis_status, 10)
+    pn.create_subscription(String, "/outdoor/chassis_state", chassis_status, 10)
     if (
         os.environ.get("LYNX_ALLOW_MOTION") == "1"
         and os.environ.get("LYNX_ALLOW_GAIT") == "1"
@@ -52,22 +56,23 @@ def main():
             now = time.monotonic()
             actual, at = native_motion
             body, body_at = chassis
-            mode_age = body.get("usage_mode_age_s")
+            target = NAV_GAITS.get(msg.data)
+            mode_age = body.get("mode_feedback_age_s")
             if actual is None or not gait_relay_allowed(
-                msg.data,
+                target,
                 actual.data.motion_state.state,
                 now - at,
-                body.get("usage_mode"),
+                MODES.get(body.get("control_mode")),
                 mode_age,
                 now - body_at,
-                pn.count_publishers("/outdoor/gait_request"),
+                pn.count_publishers("/outdoor/gait_name"),
             ):
                 return
             command = Gait()
-            command.data.gait = msg.data
+            command.data.gait = target
             gait_output.publish(command)
 
-        pn.create_subscription(UInt32, "/outdoor/gait_request", gait_request, 10)
+        pn.create_subscription(String, "/outdoor/gait_name", gait_request, 10)
     output = None
     latest = [None, -math.inf]
     stop = threading.Event()

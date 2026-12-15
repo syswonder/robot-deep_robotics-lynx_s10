@@ -15,7 +15,7 @@ REASONS = {
     'global_map': '全局障碍地图未就绪', 'local_map': '局部障碍地图未就绪',
     'localization': '定位未就绪', 'heading': '机头方向未就绪',
     'calibration': '安装参数未确认', 'motion_enabled': '导航运动开关未启用',
-    'chassis': '底盘未达到 state=17、usage_mode=1 和导航步态',
+    'chassis': '底盘未就绪，请检查运动许可、步态和反馈时效',
     'sensor_extrinsics': '传感器安装参数未就绪',
     'service_active': '导航服务尚未激活', 'controller_stopped': '尚未确认底盘停止',
     'odometry': '室外定位的速度反馈未就绪', 'actions': '路径规划或跟踪服务未就绪',

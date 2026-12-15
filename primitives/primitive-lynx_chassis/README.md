@@ -6,13 +6,15 @@
 | 接口 | 用途 |
 |---|---|
 | `robonix/primitive/chassis/twist_in` | `/cmd_vel`，通用速度输入 |
-| `robonix/primitive/chassis/gait_in` | `/outdoor/gait_request`，允许步态输出时声明 |
-| `/outdoor/chassis_status` | 就绪状态、运动开关和反馈年龄 |
-| `/MOTION_INFO` | 从本体通信域转发的实际状态，供建图与导航使用 |
+| `robonix/primitive/chassis/gait_in` | v2：`/outdoor/gait_name`，String `flat` 或 `stairs`，仅允许输出时声明 |
+| `robonix/primitive/chassis/status` | `/outdoor/chassis_state`：实测步态、支持列表、切换与运动许可、反馈年龄和阻塞原因 |
+| `robonix/primitive/chassis/diagnostics` | `/outdoor/chassis_diagnostics`：来自 `/fault_aggregator` 的故障快照；0x8014 映射为 `joint_position_limit`，未知码保留来源 |
+| `set_mode`、`set_gait`、`set_posture` | 仅本机操作员使用的 gRPC 请求，等待设备确认 |
+| `/MOTION_INFO` | 从本体通信域转发的实际状态，仅用于原语内部转换 |
 
 `config` 的 `allow_motion`、`allow_gait` 默认均为 false；仅检查时不创建真实
 速度或步态发布者。`robot_domain_id` 默认 0，必须与服务的 `ROS_DOMAIN_ID` 不同。
-`robot_ip`/`robot_port` 仅用于读取使用模式，默认 `10.21.33.103:30004`。
+`robot_ip`/`robot_port` 用于读取模式与已授权的手动操作，默认 `10.21.33.103:30004`。
 `run_dir` 保存两个桥接进程的日志。
 
 速度转换和本体转发保留为两个进程：前者失效时后者仍会在 0.35 秒超时后发零速度。
@@ -26,3 +28,5 @@ INIT 只验证配置和声明接口，ACTIVATE 才启动桥接；DEACTIVATE 和 
 
 离线测试：在原语目录运行 `PYTHONPATH=. python -m pytest tests/`。
 `test_gait_dds.py` 需要 ROS 和 drdds，只使用本机隔离通信域 229/230。
+
+`allow_manual` 默认为 false。仅在明确授权、允许运动、gRPC 仅监听回环地址时启用，步态还需 `allow_gait`。导航和校准期间禁止手动操作。`outdoor/scripts/prepare_chassis.py` 仅为兼容旧命令的原语入口；Scene 不执行此脚本。故障快照只作诊断，缺少消息不表示无故障。未改停车和速度保护。

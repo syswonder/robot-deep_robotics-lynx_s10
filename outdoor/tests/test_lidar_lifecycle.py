@@ -20,6 +20,8 @@ def test_missing_cloud_reaps_owned_helpers(tmp_path, monkeypatch):
         module.__dict__.update(attrs)
         monkeypatch.setitem(sys.modules, name, module)
     lidar = importlib.import_module("lynx_lidar.main")
+    # This test starts dummy children only. Never contend with the live device lock.
+    monkeypatch.setattr(lidar, 'open', lambda path, mode: (tmp_path / 'lidar.lock').open(mode), raising=False)
     actual_spawn = lidar.children.spawn
     started = []
 

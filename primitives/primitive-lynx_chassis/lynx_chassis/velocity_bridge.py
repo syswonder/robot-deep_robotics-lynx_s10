@@ -17,7 +17,7 @@ from rclpy.node import Node
 from geometry_msgs.msg import Twist
 from drdds.msg import NavCmd, MotionInfo
 from std_msgs.msg import String
-from .chassis_status import chassis_blockers, usage_mode
+from .chassis_status import semantic_status, usage_mode
 
 
 class Bridge(Node):
@@ -25,12 +25,13 @@ class Bridge(Node):
         super().__init__("outdoor_cmd_vel_bridge")
         self.allow_motion = os.environ.get("LYNX_ALLOW_MOTION") == "1"
         self.allow_gait = self.allow_motion and os.environ.get("LYNX_ALLOW_GAIT") == "1"
+        self.allow_manual = os.environ.get("LYNX_ALLOW_MANUAL") == "1"
         self.motion_at = self.mode_at = -math.inf
         self.state = self.gait = self.mode = None
         self.last_log_count = -1
         self.closing = threading.Event()
         self.create_subscription(MotionInfo, "/MOTION_INFO", self.motion, 10)
-        self.status_pub = self.create_publisher(String, "/outdoor/chassis_status", 10)
+        self.status_pub = self.create_publisher(String, "/outdoor/chassis_state", 10)
         self.mode_thread = threading.Thread(target=self.poll_mode, daemon=True)
         self.mode_thread.start()
         self.stamp = -1e9
@@ -72,10 +73,9 @@ class Bridge(Node):
         fresh = time.monotonic() - self.stamp < 0.35
         command = NavCmd()
         now = time.monotonic()
-        blockers = chassis_blockers(
-            self.state, self.gait, now - self.motion_at, self.mode, now - self.mode_at
-        )
-        if fresh and not blockers and all(math.isfinite(v) for v in (self.v, self.w)):
+        status = semantic_status(self.state, self.gait, now-self.motion_at, self.mode,
+                                 now-self.mode_at, self.allow_motion, self.allow_gait, self.allow_manual)
+        if fresh and status['ready'] and all(math.isfinite(v) for v in (self.v, self.w)):
             command.data.x_vel = max(0.0, min(0.4, self.v))
             command.data.y_vel = 0.0
             command.data.yaw_vel = max(-0.4, min(0.4, self.w))
@@ -83,27 +83,7 @@ class Bridge(Node):
                 self.commands += 1
         if self.publisher is not None:
             self.publisher.publish(command)
-        self.status_pub.publish(
-            String(
-                data=json.dumps(
-                    {
-                        "ready": not blockers,
-                        "state": self.state,
-                        "gait": self.gait,
-                        "usage_mode": self.mode,
-                        "motion_output_enabled": self.allow_motion,
-                        "gait_output_enabled": self.allow_gait,
-                        "motion_feedback_age_s": now - self.motion_at
-                        if math.isfinite(self.motion_at)
-                        else None,
-                        "usage_mode_age_s": now - self.mode_at
-                        if math.isfinite(self.mode_at)
-                        else None,
-                        "blocked_reasons": blockers,
-                    }
-                )
-            )
-        )
+        self.status_pub.publish(String(data=json.dumps(status, allow_nan=False)))
         if self.count % 100 == 0 and self.count and self.count != self.last_log_count:
             self.last_log_count = self.count
             self.get_logger().info(

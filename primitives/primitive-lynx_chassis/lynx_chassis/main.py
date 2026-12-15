@@ -5,9 +5,11 @@ import logging
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 import threading
 
+from .chassis_status import MODES, NAV_GAITS
 from robonix_api import Err, Ok, Primitive
 from robonix_api.spawn import SpawnRegistry
 
@@ -21,6 +23,7 @@ stopping = threading.Event()
 monitor = None
 device_lock = None
 settings = None
+operator_lock = threading.Lock()
 
 
 def watch():
@@ -39,8 +42,9 @@ def shutdown():
     if monitor is not None:
         monitor.join(timeout=1)
         monitor = None
-    children.shutdown_all()
-    processes.clear()
+    with operator_lock:
+        children.shutdown_all()
+        processes.clear()
     if device_lock is not None:
         device_lock.close()
         device_lock = None
@@ -58,6 +62,10 @@ def init(config):
         gait = config.get("allow_gait", False)
         if type(motion) is not bool or type(gait) is not bool:
             raise ValueError("allow_motion and allow_gait must be boolean")
+        manual = config.get('allow_manual', False)
+        if type(manual) is not bool or (manual and (not motion or
+                os.environ.get('ROBONIX_PROVIDER_BIND_HOST') != '127.0.0.1')):
+            raise ValueError('Manual controls require armed motion and a loopback-only provider')
         if gait and not motion:
             raise ValueError("Gait output requires motion output")
         native = int(config.get("robot_domain_id", 0))
@@ -71,16 +79,23 @@ def init(config):
         chassis.declare_ros2_topic(
             "robonix/primitive/chassis/twist_in", "/cmd_vel", qos="reliable"
         )
+        chassis.declare_ros2_topic(
+            "robonix/primitive/chassis/status", "/outdoor/chassis_state", qos="reliable"
+        )
+        chassis.declare_ros2_topic(
+            "robonix/primitive/chassis/diagnostics", "/outdoor/chassis_diagnostics", qos="reliable"
+        )
         if gait:
             chassis.declare_ros2_topic(
                 "robonix/primitive/chassis/gait_in",
-                "/outdoor/gait_request",
+                "/outdoor/gait_name",
                 qos="reliable",
             )
         settings = {
             "native": native,
             "run_dir": config.get("run_dir", "rbnx-build/chassis"),
             "env": {
+                "LYNX_ALLOW_MANUAL": "1" if manual else "0",
                 "LYNX_ALLOW_MOTION": "1" if motion else "0",
                 "LYNX_ALLOW_GAIT": "1" if gait else "0",
                 "ROS_DOMAIN_ID": str(private),
@@ -123,6 +138,49 @@ def activate():
     except Exception as error:
         shutdown()
         return Err(str(error))
+
+
+def operator_request(action, value, response):
+    if not operator_lock.acquire(blocking=False):
+        return response(confirmed=False, detail='Chassis control already in progress')
+    try:
+        if (not settings or settings['env']['LYNX_ALLOW_MANUAL'] != '1' or stopping.is_set()
+                or len(processes) != 2 or any(p.poll() is not None for p in processes)):
+            return response(confirmed=False, detail='Manual chassis control unavailable')
+        if action == 'mode' and value in MODES:
+            args = ['--mode', str(MODES[value])]
+        elif action == 'gait' and value in NAV_GAITS and settings['env']['LYNX_ALLOW_GAIT'] == '1':
+            args = ['--gait', value]
+        elif action == 'posture' and value in ('stand', 'crouch'):
+            args = ['--' + value]
+        else:
+            return response(confirmed=False, detail='Unsupported chassis request')
+        result = subprocess.run([sys.executable, '-m', 'lynx_chassis.prepare', *args, '--timeout', '8'],
+                                env={**os.environ, **settings['env']}, capture_output=True, timeout=10)
+        ok = result.returncode == 0 and not stopping.is_set()
+        return response(confirmed=ok, detail='Confirmed' if ok else 'Chassis did not confirm the request')
+    except (OSError, subprocess.TimeoutExpired):
+        return response(confirmed=False, detail='Chassis command failed or timed out')
+    finally:
+        operator_lock.release()
+
+
+@chassis.grpc('robonix/primitive/chassis/set_mode')
+def set_mode(req):
+    from chassis_pb2 import SetMode_Response
+    return operator_request('mode', req.value, SetMode_Response)
+
+
+@chassis.grpc('robonix/primitive/chassis/set_posture')
+def set_posture(req):
+    from chassis_pb2 import SetPosture_Response
+    return operator_request('posture', req.value, SetPosture_Response)
+
+
+@chassis.grpc('robonix/primitive/chassis/set_gait')
+def set_gait(req):
+    from chassis_pb2 import SetGait_Response
+    return operator_request('gait', req.value, SetGait_Response)
 
 
 if __name__ == "__main__":

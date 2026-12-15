@@ -15,7 +15,7 @@ pytest.importorskip("drdds")
 from rclpy.context import Context
 from rclpy.executors import SingleThreadedExecutor
 from drdds.msg import MotionInfo, Gait
-from std_msgs.msg import String, UInt32
+from std_msgs.msg import String
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,8 +58,8 @@ def test_native_gait_relay_in_isolated_synthetic_domains(tmp_path, monkeypatch):
             executor.add_node(node)
             executors.append(executor)
         private, native = nodes
-        status = private.create_publisher(String, "/outdoor/chassis_status", 10)
-        request = private.create_publisher(UInt32, "/outdoor/gait_request", 10)
+        status = private.create_publisher(String, "/outdoor/chassis_state", 10)
+        request = private.create_publisher(String, "/outdoor/gait_name", 10)
         motion = native.create_publisher(MotionInfo, "/MOTION_INFO", 10)
         native.create_subscription(
             Gait, "/GAIT", lambda msg: seen.append(msg.data.gait), 10
@@ -72,18 +72,18 @@ def test_native_gait_relay_in_isolated_synthetic_domains(tmp_path, monkeypatch):
             assert child.poll() is None, "Synthetic relay exited"
             motion.publish(info)
             status.publish(
-                String(data=json.dumps({"usage_mode": 1, "usage_mode_age_s": 0.0}))
+                String(data=json.dumps({"control_mode": "navigation", "mode_feedback_age_s": 0.0}))
             )
-            request.publish(UInt32(data=0x3003))
+            request.publish(String(data="stairs"))
             for executor in executors:
                 executor.spin_once(timeout_sec=0.02)
         assert seen and set(seen) == {0x3003}, {
             "native_motion_subscribers": native.count_subscribers("/MOTION_INFO"),
             "private_gait_subscribers": private.count_subscribers(
-                "/outdoor/gait_request"
+                "/outdoor/gait_name"
             ),
             "private_status_subscribers": private.count_subscribers(
-                "/outdoor/chassis_status"
+                "/outdoor/chassis_state"
             ),
             "native_gait_publishers": native.count_publishers("/GAIT"),
         }
