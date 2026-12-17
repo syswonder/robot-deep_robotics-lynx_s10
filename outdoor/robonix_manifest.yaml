@@ -199,6 +199,8 @@ service:
       max_speed_mps: 0.4
       max_angular_speed_rps: 0.4
       min_angular_speed_rps: 0.1
+      # Nav2/速度平滑后的角速度绝对值小于此值时丢弃；拐角原地对准不走这个过滤
+      nav2_angular_deadband_rps: 0.15
       lidar_height_m: 0.42
       stopped_linear_mps: 0.10
       stopped_angular_rps: 0.06
